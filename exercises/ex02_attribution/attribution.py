@@ -37,8 +37,16 @@ def parse_tags(request_tags: list[str] | None) -> dict[str, str]:
     - Bỏ qua tag không có dấu ":" hoặc có key/value rỗng.
     - Chỉ tách ở dấu ":" ĐẦU TIÊN ("note:a:b" -> {"note": "a:b"}).
     """
-    # TODO 1
-    raise NotImplementedError("TODO 1: parse_tags")
+    if not request_tags:
+        return {}
+    parsed: dict[str, str] = {}
+    for tag in request_tags:
+        if ":" not in tag:
+            continue
+        key, value = tag.split(":", 1)
+        if key and value:
+            parsed[key] = value
+    return parsed
 
 
 def missing_required_tags(log: dict) -> list[str]:
@@ -49,8 +57,13 @@ def missing_required_tags(log: dict) -> list[str]:
     - model lấy từ log["model"]
     Giá trị None hoặc chuỗi rỗng coi như thiếu.
     """
-    # TODO 2
-    raise NotImplementedError("TODO 2: missing_required_tags")
+    tags = parse_tags(log.get("request_tags"))
+    values = {
+        "user_id": log.get("user"),
+        "feature": tags.get("feature"),
+        "model": log.get("model"),
+    }
+    return [key for key in REQUIRED_TAGS if not values.get(key)]
 
 
 def to_focus_row(log: dict) -> dict:
@@ -67,8 +80,23 @@ def to_focus_row(log: dict) -> dict:
     tenant: tag "tenant", nếu không có thì dùng team_id (có thể None).
     env: tag "env", nếu không có thì "unknown".
     """
-    # TODO 3
-    raise NotImplementedError("TODO 3: to_focus_row")
+    tags = parse_tags(log.get("request_tags"))
+    tenant = tags.get("tenant") or log.get("team_id") or None
+    env = tags.get("env") or "unknown"
+    return {
+        "ChargePeriodStart": log.get("startTime"),
+        "ProviderName": "Anthropic",
+        "ServiceName": log.get("model"),
+        "ConsumedQuantity": (log.get("prompt_tokens") or 0) + (log.get("completion_tokens") or 0),
+        "ConsumedUnit": "Tokens",
+        "BilledCost": float(log.get("spend", 0.0)),
+        "Tags": {
+            "user_id": log.get("user"),
+            "feature": tags.get("feature"),
+            "tenant": tenant,
+            "env": env,
+        },
+    }
 
 
 def showback_markdown(rows: list[dict], by: str = "tenant", only_prod: bool = True) -> str:
@@ -84,8 +112,23 @@ def showback_markdown(rows: list[dict], by: str = "tenant", only_prod: bool = Tr
         | **Tổng** | **$0.3237** | **100%** |
       (cost 4 chữ số thập phân, share 1 chữ số thập phân)
     """
-    # TODO 4
-    raise NotImplementedError("TODO 4: showback_markdown")
+    totals: dict[str, float] = defaultdict(float)
+    for row in rows:
+        if only_prod and row["Tags"].get("env") != "prod":
+            continue
+        group = row["Tags"].get(by) or UNTAGGED
+        totals[group] += float(row["BilledCost"])
+
+    grand_total = sum(totals.values())
+    lines = [
+        f"| {by} | Cost (USD) | Share |",
+        "|---|---:|---:|",
+    ]
+    for group, cost in sorted(totals.items(), key=lambda kv: (-kv[1], kv[0])):
+        share = (cost / grand_total * 100.0) if grand_total > 0 else 0.0
+        lines.append(f"| {group} | ${cost:.4f} | {share:.1f}% |")
+    lines.append(f"| **Tổng** | **${grand_total:.4f}** | **100%** |")
+    return "\n".join(lines)
 
 
 def untagged_share(logs: list[dict], only_prod: bool = True) -> float:
@@ -93,8 +136,18 @@ def untagged_share(logs: list[dict], only_prod: bool = True) -> float:
 
     only_prod=True: chỉ xét log có tag env:prod. Không có spend -> 0.0.
     """
-    # TODO 5
-    raise NotImplementedError("TODO 5: untagged_share")
+    filtered = [
+        lg
+        for lg in logs
+        if not only_prod or parse_tags(lg.get("request_tags")).get("env") == "prod"
+    ]
+    total_spend = sum(float(lg.get("spend", 0.0)) for lg in filtered)
+    if total_spend == 0:
+        return 0.0
+    missing_spend = sum(
+        float(lg.get("spend", 0.0)) for lg in filtered if missing_required_tags(lg)
+    )
+    return missing_spend / total_spend
 
 
 if __name__ == "__main__":
