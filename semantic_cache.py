@@ -54,7 +54,7 @@ def call_llm_agent(query: str) -> str:
         "trong vòng 7 ngày, phí vận chuyển do shop chịu. Trả lời ngắn gọn."
     )
     response = client.models.generate_content(
-        model="gemini-3.5-flash",
+        model="gemini-3.5-flash-lite",
         contents=f"{system_prompt}\n\nKhách hỏi: {query}",
     )
     return response.text.strip()
